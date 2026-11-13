@@ -8,7 +8,7 @@ any of that it opens its own secrets vault with a passkey.
 
 Kotlin 2.4 on JVM 21, Ktor 3.5 with Netty, Exposed and HikariCP on Postgres, Lettuce on
 Redis, the MinIO SDK for object storage, Koin for wiring, Resend for email and
-[lokot](../../lokot) for the secrets. There is no WebAuthn library: attestation and assertion
+[Lokot](../../lokot) for the secrets. There is no WebAuthn library: attestation and assertion
 parsing, CBOR, COSE keys and the Android key attestation chain are all in `crypto/webauthn`,
 which keeps the trust decisions in one readable place.
 
@@ -26,7 +26,7 @@ from `backend/` in the IDE. Every secret is read exactly once, while Koin wires 
 the keys come out as bytes, the credentials for Postgres, Redis, MinIO and Resend as text,
 and the JWT and CSRF secrets are wiped as soon as their `SecretKeySpec` holds a copy. The last
 line of `Application.module` locks the vault again, which wipes everything it still held.
-lokot hands values out as `CharArray` so they can be overwritten, and the backend keeps them
+Lokot hands values out as `CharArray` so they can be overwritten, and the backend keeps them
 that way except where a driver only takes a `String`, which HikariCP, the Postgres driver,
 MinIO and Resend do.
 
@@ -40,7 +40,7 @@ fallback for the IDE):
 | `POSTGRES_HOST`, `POSTGRES_PORT`, `REDIS_HOST`, `REDIS_PORT`, `MINIO_HOST`, `MINIO_PORT` | where the services are                                                |
 | `KTOR_PORT`                                                                              | the port to listen on                                                 |
 | `RP_ID`, `LOKOT_RP_ID`                                                                   | the users' relying party id, and the host that serves the unlock page |
-| `BACKEND_TLS_CERT_PATH`, `BACKEND_TLS_KEY_PATH`, `REDIS_TLS_CA_PATH`                     | the certificate lokot issued, its key, and the CA to trust Redis by   |
+| `BACKEND_TLS_CERT_PATH`, `BACKEND_TLS_KEY_PATH`, `REDIS_TLS_CA_PATH`                     | the certificate Lokot issued, its key, and the CA to trust Redis by   |
 | `FRONTEND_DIST_PATH`                                                                     | the built frontend, optional                                          |
 
 The vault holds the rest: `MASTER_KEY_BASE64`, `PII_ENCRYPTION_KEY_BASE64`,
@@ -86,13 +86,19 @@ Adding a passkey or deleting the account require a fresh assertion from an exist
 passkey first (`reauth/*`, `credentials/add/verify`), which yields a 2-minute token bound
 to the session.
 
-**Privezak detection** happens once, at registration. If the attestation format is
-`android-key`, the chain verifies up to one of Google's attestation roots and carries no
-certificate Google has revoked, the leaf key is the credential's key, the attestation challenge
-is this registration's client-data hash, and the key description, which has to be the one
-nearest the root, names package `rs.moma.janus.privezak` signed by a certificate in
-`PRIVEZAK_SIGNERS`, the credential is stored with `privezak = true`. Routes registered with
-`privezakOnly = true` (all of `/files`) refuse other sessions with `403`.
+**Privezak detection** happens once, at registration. A credential is stored with
+`privezak = true` only if all of these hold:
+
+- the attestation format is `android-key`
+- the chain verifies up to one of Google's attestation roots and contains no certificate
+  Google has revoked
+- the leaf key is the credential's own key
+- the attestation challenge is this registration's client-data hash
+- the key description, taken from the certificate nearest the root, names the package
+  `rs.moma.janus.privezak` signed by a certificate in `PRIVEZAK_SIGNERS`
+
+Routes registered with `privezakOnly = true`, which is all of `/files`, refuse every other
+session with `403`.
 
 Neither list is pinned here. `AttestationTrust` reads the roots and the revocation list from
 `android.googleapis.com/attestation` once a day, which is how long Google caches them for.
@@ -120,8 +126,8 @@ invariants to keep in mind when touching the repositories.
 
 ## API
 
-All routes live under `/api`. Unauthenticated ones are rate-limited per client IP (`CF-Connecting-IP` behind the
-tunnel): 3/min for magic links, 15/min for ceremonies,
+All routes live under `/api`. The unauthenticated ones are rate-limited per client IP
+(`CF-Connecting-IP` behind the tunnel): 3/min for magic links, 15/min for ceremonies and
 30/min for refresh.
 
 | Method      | Path                                                | Notes                                                                             |
@@ -143,8 +149,8 @@ tunnel): 3/min for magic links, 15/min for ceremonies,
 | GET, POST   | `/files`                                            | list, or multipart upload with `size` **before** `file` (1) (2)                   |
 | GET, DELETE | `/files/{id}`                                       | download as attachment, or delete (1) (2)                                         |
 
-(1) needs a session and, for anything but GET, the CSRF header. (2) needs the `pzk` claim, so only sessions opened with
-a Privezak-attested passkey.
+(1) needs a session and, for anything but GET, the CSRF header. (2) needs the `pzk` claim, so
+only sessions opened with a Privezak-attested passkey get through.
 
 Errors are JSON `{message, code?}`. The codes the frontend acts on are `passkey_unknown`,
 `passkey_cloned`, `file_limit` and `note_limit`.
@@ -189,16 +195,17 @@ docker compose -f ../docker-compose.yml -f ../docker-compose.dev.yml up -d postg
 ./gradlew buildFatJar  # what the Dockerfile does
 ```
 
-Outside compose nothing sets the hosts or the certificate paths, so the run configuration has
-to: `POSTGRES_HOST`, `REDIS_HOST` and `MINIO_HOST` are `localhost`, and the three TLS paths
-point into `$LOKOT_DIR/backend`, where `lokot unlock` put them. The ports, `RP_ID` and
+Outside compose nothing sets `MINIO_HOST` or the certificate paths, so the run configuration
+has to: `MINIO_HOST` is `localhost`, and `BACKEND_TLS_CERT_PATH`, `BACKEND_TLS_KEY_PATH` and
+`REDIS_TLS_CA_PATH` point into `$LOKOT_DIR/backend`, where `lokot unlock` put them.
+`POSTGRES_HOST` and `REDIS_HOST` already default to `localhost`. The ports, `RP_ID` and
 `LOKOT_RP_ID` come from the generated `../.env`, which the server and the Gradle `test` task
 both read.
 
 Tests run against the real Postgres and Redis, in a separate `kredenac_test` database and
 Redis index 15, both cleared before each test. They take the database credentials, the Redis
 password and the CA from the files under `$LOKOT_DIR`, so they run between an `unlock` and a
-`lock`, and they want `POSTGRES_HOST` and `REDIS_HOST` in the environment. `utils/Authenticator.kt`
+`lock`. `utils/Authenticator.kt`
 is a software authenticator that produces valid attestations and assertions, and
 `utils/KeyAttestation.kt` builds Android-style attestation chains against a test root, so the
 Privezak path is covered without a device.

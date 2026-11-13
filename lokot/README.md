@@ -6,7 +6,7 @@ is safe to commit, and the key that opens it comes out of a FIDO2 authenticator 
 is needed. A security key, Windows Hello or a passkey in a browser can all open it, and without
 one of the enrolled keys present the file is just bytes.
 
-It was written for [kredenac](../kredenac), which used to have a `.env`, two certificate scripts
+It was written for [Kredenac](../kredenac), which used to have a `.env`, two certificate scripts
 and a handful of "remember to set this" notes. Now it has a `lokot.toml` that says what the
 vault holds and which container gets what, and the backend opens the vault itself from a page
 in the browser. Kotlin/Native for the command line on Windows and Linux, plus a JVM target for the
@@ -18,18 +18,19 @@ A FIDO2 authenticator can keep a secret HMAC key per credential and evaluate it 
 hand it, without that key ever leaving the device. CTAP calls the extension `hmac-secret` and
 WebAuthn exposes it to browsers as `prf`. Lokot rests entirely on it.
 
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400, "rankSpacing": 40}}}%%
+flowchart LR
+    PK[passkey] -- "#nbsp;hmac-secret#nbsp;" --> KEK["KEK<br/>via HKDF"]
+    KEK -- "#nbsp;unwraps cred.N.dek#nbsp;" --> DEK
+    DEK -- "#nbsp;AES-256-GCM#nbsp;" --> BD["<b>body</b><br/>schema + secrets"]
 ```
-passkey --hmac-secret over the vault's salt--> 32 bytes --HKDF--> KEK
-                                                                   |
-header:  cred.N.dek = AES-256-GCM(KEK, DEK)           <------------+
 
-body:    AES-256-GCM(DEK, schema + secrets), with the header as associated data
-```
-
-Every enrolled key wraps the same DEK, the data encryption key, under a KEK of its own, so adding a key adds four lines to the header, and
-rekeying replaces the DEK and the salt. The header is plaintext, so `git diff` shows which keys
-are enrolled and under which relying party, but it is also the associated data of the body:
-change a byte of it and the body refuses to open. Every write draws a fresh nonce, so two
+Every enrolled key wraps the same DEK, the data encryption key, under a KEK of its own, so
+adding a key adds four lines to the header, and rekeying replaces the DEK and the salt. The
+header is plaintext, so `git diff` shows which keys are enrolled and under which relying
+party, but it is also the associated data of the body: change a byte of it and the body
+refuses to open. Every write draws a fresh nonce, so two
 commits of the same secrets do not look alike.
 
 The salt is hashed the way browsers hash PRF inputs, `SHA-256("WebAuthn PRF" || 0x00 || salt)`,
@@ -41,7 +42,7 @@ so a new key is touched once. Older keys are asked a second time.
 
 ## The schema
 
-`lokot.toml` beside the vault says what it holds. This is kredenac's, shortened:
+`lokot.toml` beside the vault says what it holds. This is Kredenac's, shortened:
 
 ```toml
 project = "kredenac"
@@ -72,7 +73,7 @@ env = ["POSTGRES_PORT", "RP_ID"]
 - `[secrets]` declares every value. A `prompt` is typed in at `init`, a `random` one is
   generated as `bytes` (base64, or `encoding = "hex"`) or as `chars` from a URL-safe alphabet,
   and a `port` is drawn from the dynamic range so it collides with nothing registered.
-- `[certs.<name>]` makes lokot a tiny certificate authority. `init` generates a CA, signs one
+- `[certs.<name>]` makes Lokot a tiny certificate authority. `init` generates a CA, signs one
   RSA 2048 leaf per table with the names given, and stores `<NAME>_CRT`, `<NAME>_KEY` and
   `CA_CRT` as ordinary secrets. The CA key signs and is then dropped, never written anywhere,
   which is fine for certificates whose only job is to let containers on one compose network
@@ -105,7 +106,7 @@ lokot selftest   check the crypto and file format against known answers
 ```
 
 Every command takes a target: nothing for the current directory, a directory, or
-`user@host:/path` for one on another machine. For a remote target lokot runs
+`user@host:/path` for one on another machine. For a remote target Lokot runs
 `ssh -s host sftp` and speaks SFTP to it over the pipe, so the vault is read from and the files
 are written to that machine while the passkey stays plugged into yours. Whatever ssh would ask
 you normally, it still asks.
@@ -113,7 +114,7 @@ you normally, it still asks.
 `init` prompts for the `prompt` values without echoing them, generates the rest, issues the
 certificates, then enrols the key you have plugged in. On Windows the key is whatever Windows
 Hello offers, which can be a security key or the device itself. `--rp <id>` enrols the
-credential under that relying party id instead of lokot's own `lokot.localhost`. A browser at
+credential under that relying party id instead of Lokot's own `lokot.localhost`. A browser at
 `https://<id>/` can then use it, and so can the CLI, since it enrolled the key directly.
 `add-key` takes the same flag, and when keys of more than one family are enrolled, `unlock`
 asks which to use.
@@ -121,7 +122,7 @@ asks which to use.
 `unlock` writes the files and the `.env`, then reminds you to `lock` once the containers are
 up. `-i` also writes the groups marked `init = true`. `lock` removes the directory and the
 `.env`, but only an `.env` that starts with `# generated by lokot`, since one you wrote yourself
-is not lokot's to delete.
+is not Lokot's to delete.
 
 `edit` opens the whole document in a small editor: `^S` writes, `^X` quits, arrows and page
 keys move. A value that spans lines is written as a `"""` block, which is how the PEM
@@ -161,7 +162,7 @@ generated, the `LOKOT_DIR` line compose needs for the mounts, and the `[compose]
 
 The same Gradle project has a `jvm` target, `lokot-<version>.jar`, so a Kotlin server can open
 the vault without the CLI. It holds the file format, the crypto over JCA and an unlock page,
-and nothing else: no libfido2, no editor. kredenac's backend uses it like this:
+and nothing else: no libfido2, no editor. Kredenac's backend uses it like this:
 
 ```kotlin
 val vault = Lokot(Path(".env.lokot"))
@@ -182,7 +183,7 @@ vault.lock()                                           // wipes everything it he
 
 `challenge` lists the credentials enrolled for that relying party id, the salt, and where to go
 afterwards. The page asks the browser for an assertion with `prf.eval.first` set to the salt,
-posts the credential id and the PRF output back, and lokot unwraps the DEK with them. There is
+posts the credential id and the PRF output back, and Lokot unwraps the DEK with them. There is
 no separate authentication step: a wrong key simply fails to unwrap. Values come out as
 `CharArray` rather than `String` so the caller can overwrite them once a driver has taken its
 copy. `Lokot.page(base)` rewrites the page's `<base href>` when it is served from somewhere
@@ -190,7 +191,8 @@ other than the root of its host.
 
 ## The file
 
-The `.lokot` file format:
+`.env.lokot` is laid out like this:
+
 ```
 magic      : 6 bytes                   // "LOKOT\0"
 version    : u8                        // version of the format
@@ -226,7 +228,7 @@ credential provider returns since Android made hardware attestation the default,
 the patch a phone could not be enrolled. On Windows there is no way around it, because the
 Windows Hello backend always asks for attestation. 1.17.0 is also the first release with
 `hmac-secret-mc`, which is why the distro packages (1.14 on Ubuntu 24.04) are not used. The
-patch is in `vendor/patches`, and lokot never verifies attestation anyway, it only keeps the
+patch is in `vendor/patches`, and Lokot never verifies attestation anyway, it only keeps the
 credential id.
 
 **Windows.** `./gradlew build` links against `vendor/libfido2/win64` and copies `fido2.dll`,
@@ -258,8 +260,8 @@ aarch64 binary is cross-built with `-Plokot.arch=aarch64` from an x86_64 Linux m
 Pi's headers and shared libraries copied into `vendor/downloads/sysroot-aarch64`. The top of
 `build-libfido2.sh` has the exact commands.
 
-**The jar.** `./gradlew jvmJar` writes `build/<host>/libs/lokot.jar`. kredenac keeps a
-copy under `backend/libs`, and its build warns when that copy is older than lokot's sources.
+**The jar.** `./gradlew jvmJar` writes `build/<host>/libs/lokot.jar`. Kredenac keeps a
+copy under `backend/libs`, and its build warns when that copy is older than Lokot's sources.
 
 **Tests.** `./gradlew hostTest jvmTest` runs every `selftest` check under Gradle, plus the
 library's own tests: a vault round trip, the posted body, the challenge, `awaitUnlock` and the

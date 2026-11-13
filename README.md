@@ -2,12 +2,12 @@
 
 <img align="right" src="https://github.com/user-attachments/assets/3fa04a84-116c-4316-8181-be16d5207700" alt="janus" height="220px">
 
-Janus is not only the Roman god of doors and passages, it's also the name of my bachelor thesis about 
-passkeys. It's made out of three parts. Privezak is an Android passkey manager that keeps every key in 
-the phone's secure hardware. Kredenac is a web app for notes and files with no passwords, only passkeys, 
-and it trusts the ones kept on Privezak a bit more than the rest. Lokot is a command-line vault that keeps 
-Kredenac's own secrets behind a passkey too. What started as "eliminating passwords" became the most interesting 
-thing I've worked on. FIDO2 turned out to be full of details that are easy to overlook, but rewarding to actually 
+Janus is not only the Roman god of doors and passages, it's also the name of my [bachelor thesis](<docs/Момир Станишић - дипломски.pdf>) about
+passkeys. It's made out of three parts. Privezak is an Android passkey manager that keeps every key in
+the phone's secure hardware. Kredenac is a web app for notes and files with no passwords, only passkeys,
+and it trusts the ones kept on Privezak a bit more than the rest. Lokot is a command-line vault that keeps
+Kredenac's own secrets behind a passkey too. What started as "eliminating passwords" became the most interesting
+thing I've worked on. FIDO2 turned out to be full of details that are easy to overlook, but rewarding to actually
 understand, from certificate chain attestation to deriving encryption keys from a passkey.
 
 ## The parts
@@ -33,33 +33,31 @@ sign-in.
 ### [Lokot](lokot), the padlock
 
 A command-line vault for a project's secrets that a passkey opens instead of a master
-password. It came out of kredenac needing a better answer than a `.env` file. The passkey's
+password. It came out of Kredenac needing a better answer than a `.env` file. The passkey's
 hmac-secret output becomes the key that unwraps the vault, the secrets go to each container
 as files that one command removes again once the containers have read them, and the internal TLS
-certificates are issued on the way. It is also a JVM library, which is how kredenac's backend
+certificates are issued on the way. It is also a JVM library, which is how Kredenac's backend
 opens the same vault from a page in the browser. Kotlin/Native and libfido2, for Windows and
 Linux.
 
 ## How they fit
 
-```
-Privezak (Android)                              lokot (CLI and JVM library)
-  creates the passkey in hardware                 keeps kredenac's secrets in .env.lokot
-  attaches an android-key attestation             opens it with a security key's hmac-secret
-         |                                        or a browser passkey's PRF output
-         |  WebAuthn registration and login                 |
-         v                                                  |  one file per secret for each container,
-Kredenac (web) <--------------------------------------------+  keys straight into the backend's memory
-  verifies the chain up to Google's hardware root
-  records the credential as Privezak-made
-  issues sessions carrying a pzk claim
-         |
-         +--> notes: any passkey
-         +--> files: pzk sessions only
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400, "rankSpacing": 40}}}%%
+flowchart TD
+    P["<b>Privezak</b> · Android app<br/>passkeys in hardware, with attestation"]
+    L["<b>Lokot</b> · CLI and JVM library<br/>Kredenac's secrets, opened by a passkey"]
+    K["<b>Kredenac</b> · web app<br/>checks the attestation up to Google's root"]
+    N[notes]
+    F[files]
+    P -- "#nbsp;WebAuthn#nbsp;" --> K
+    L -- "#nbsp;secrets per container#nbsp;" --> K
+    K -- "#nbsp;any passkey#nbsp;" --> N
+    K -- "#nbsp;Privezak only#nbsp;" --> F
 ```
 
 Each project has its own README covering its design, layout, and how to build and run it.
-The kredenac one also documents the whole deployed stack and how it is configured.
+The Kredenac one also documents the whole deployed stack and how it is configured.
 
 ## Core features
 

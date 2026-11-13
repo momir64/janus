@@ -15,30 +15,23 @@ Sessions that pass that check get a `pzk` claim in their token, and with it the 
 
 ## How it fits together
 
-```
-browser --> HTTPS --> Cloudflare --> tunnel --> cloudflared (container)
-                                                    |
-                                                    |  HTTPS, origin verified against the local CA
-                                                    v
-                                              backend :8080
-                     Ktor, serves the built frontend on kredenac.moma.rs and,
-                     while its vault is locked, the unlock page on lokot-kredenac.moma.rs
-                                                    |
-                        +---------------------------+---------------------------+
-                        |                           |                           |
-                        v                           v                           v
-                    postgres                   redis (TLS)                    minio
-                users, credentials,          challenges, magic              encrypted
-                refresh tokens,              links, reauth and             file blobs
-                notes, file metadata         successor tokens
-                                             (short TTLs)
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400, "rankSpacing": 40}}}%%
+flowchart LR
+    B[browser] -- "#nbsp;HTTPS#nbsp;" --> CF["Cloudflare<br/>tunnel"] --> CD[cloudflared]
+    CD -- "#nbsp;HTTPS#nbsp;" --> BE["<b>backend</b><br/>Ktor :8080"]
+    BE --> PG[("<b>postgres</b><br/>users, passkeys,<br/>notes, files")]
+    BE -- "#nbsp;TLS#nbsp;" --> RD[("<b>redis</b><br/>short-lived tokens")]
+    BE --> MN[("<b>minio</b><br/>file blobs")]
 ```
 
-Everything runs from one `docker-compose.yml`. The backend image builds the frontend with
-Node and the server with Gradle in separate stages and ships a JRE with the fat jar and the
-`dist` folder. `cloudflared` is a token-based connector: the ingress rules live in the Cloudflare
+Everything runs from one `docker-compose.yml`. The backend answers on two hostnames:
+`kredenac.moma.rs` gets the app, and `lokot-kredenac.moma.rs` gets the vault's unlock page
+while it is locked. Its image builds the frontend with Node and the server with Gradle in
+separate stages, and ships a JRE with the fat jar and the `dist` folder. `cloudflared` is a
+token-based connector: the ingress rules live in the Cloudflare
 dashboard, both hostnames point at `https://backend:8080`, and the connector verifies that origin
-against the local CA, which lokot delivers to it as `/run/secrets/ca.crt`.
+against the local CA, which Lokot delivers to it as `/run/secrets/ca.crt`.
 
 - [`backend/`](backend): the Ktor server, with WebAuthn, sessions, encryption at rest and
   the API.
@@ -47,10 +40,10 @@ against the local CA, which lokot delivers to it as `/run/secrets/ca.crt`.
 - `docker-compose.yml`: the production stack. `docker-compose.dev.yml` publishes the data
   services on localhost so the backend can run from the IDE.
 - `lokot.toml`: what the vault holds, which service gets which file, and the certificates
-  lokot issues. See [lokot](../lokot).
+  Lokot issues. See [Lokot](../lokot).
 - `.env.lokot`: the vault itself, encrypted, and committed on purpose. Its plaintext header
   only says which passkeys can open it.
-- `backend/libs/lokot.jar`: lokot's JVM target. Refresh it with
+- `backend/libs/lokot.jar`: Lokot's JVM target. Refresh it with
   `cd ../lokot && ./gradlew jvmJar && cp build/*/libs/lokot.jar
   ../kredenac/backend/libs/lokot.jar`. The backend build warns when it has fallen behind.
 
@@ -73,7 +66,7 @@ refusing to load. The full table is in [`backend/README.md`](backend/README.md#d
 
 A `.env` beside a compose file is readable by anything on the box and tends to end up in backups
 and shell histories. Here the secrets live encrypted in `.env.lokot`, which opens only with a
-passkey, and [lokot](../lokot) does the rest. `lokot unlock` writes each secret as a file into a
+passkey, and [Lokot](../lokot) does the rest. `lokot unlock` writes each secret as a file into a
 directory per service, on tmpfs where the platform has one. Compose mounts only that service's
 directory, so a container's mount namespace holds its own secrets and nothing else. `lokot lock`
 removes the files again once the containers have started and read them.
@@ -93,7 +86,7 @@ is running.
 | `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`                                                               | files, on every start, since MinIO keeps no root credentials of its own                                   |
 | `REDIS_PASSWORD`                                                                                       | a generated `redis.conf`, since Redis has no `_FILE` convention                                           |
 | `CLOUDFLARE_TUNNEL_TOKEN`                                                                              | a file, through `TUNNEL_TOKEN_FILE`                                                                       |
-| TLS certificates and keys                                                                              | files, issued by lokot from an internal CA whose key it never writes down                                 |
+| TLS certificates and keys                                                                              | files, issued by Lokot from an internal CA whose key it never writes down                                 |
 | `POSTGRES_PORT`, `REDIS_PORT`, `MINIO_PORT`, `MINIO_CONSOLE_PORT`, `KTOR_PORT`, `RP_ID`, `LOKOT_RP_ID` | the generated `.env`: the last three are needed before the vault can be opened at all                     |
 | `POSTGRES_HOST`, `REDIS_HOST`, `MINIO_HOST`, the TLS paths, `FRONTEND_DIST_PATH`                       | the compose file                                                                                          |
 | The backend's own keys, `RP_ORIGIN`, `MINIO_BUCKET`, Resend                                            | the vault, read by the backend itself                                                                     |
@@ -111,7 +104,7 @@ the host the unlock page lives on, `lokot-kredenac.moma.rs`, and the relying par
 unlocking passkeys are enrolled for. It is a separate host so that the passkey that opens the
 vault is never one of the passkeys that open a user account.
 
-The keys are all random, 32 bytes each, and lokot generates them. Rotating `MASTER_KEY_BASE64`
+The keys are all random, 32 bytes each, and Lokot generates them. Rotating `MASTER_KEY_BASE64`
 or `PII_ENCRYPTION_KEY_BASE64` makes existing rows unreadable, and rotating `DB_HMAC_SECRET`
 invalidates every email lookup and integrity hash, so treat them as permanent once there is
 data.
@@ -149,7 +142,7 @@ Redis.
 lokot unlock user@host:/path/to/kredenac
 ```
 
-lokot speaks SFTP over `ssh`, reads the vault from there, writes the files and the `.env`
+Lokot speaks SFTP over `ssh`, reads the vault from there, writes the files and the `.env`
 there, and `lokot lock user@host:/path/to/kredenac` cleans up the same way.
 
 **Backend from the IDE**, with the data services in Docker:
@@ -158,25 +151,18 @@ there, and `lokot lock user@host:/path/to/kredenac` cleans up the same way.
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres redis minio
 ```
 
-then run `rs.moma.janus.kredenac.MainKt` from `backend/`. `POSTGRES_HOST` and `REDIS_HOST`
-default to `localhost` when unset, which is right for this setup, but outside compose nothing
-sets `MINIO_HOST` or the certificate paths, so the run configuration still has to: `MINIO_HOST`
-is `localhost`, and `BACKEND_TLS_CERT_PATH`, `BACKEND_TLS_KEY_PATH` and `REDIS_TLS_CA_PATH`
-point into `$LOKOT_DIR/backend`. The rest comes from the generated `.env`,
-which the server also finds one directory up. Both hostnames are matched on the `Host` header
-and the passkeys are scoped to them, so for anything involving a real passkey the practical
-route is to point the tunnel at your machine, as the [frontend README](frontend/README.md#development)
-describes. The backend serves the frontend only when `FRONTEND_DIST_PATH` points at a built
-`dist`. For UI work run the Vite dev server instead, which proxies `/api` to the backend.
+then run `rs.moma.janus.kredenac.MainKt` from `backend/`. The
+[backend README](backend/README.md#running-and-testing) lists what the run configuration has to
+set. Real passkeys are scoped to the production hostnames, so for anything that involves one the
+practical route is to point the tunnel at your machine, as the
+[frontend README](frontend/README.md#development) describes. For UI work, run the Vite dev server
+instead, which proxies `/api` to the backend.
 
-**Backend tests** need the same Postgres and Redis running, and the files `lokot unlock`
-wrote, since they take the database credentials, the Redis password and the CA from there.
-`POSTGRES_HOST` and `REDIS_HOST` default to `localhost`, so nothing extra needs setting for
-this:
+**Backend tests** run against the same Postgres and Redis, in a separate `kredenac_test`
+database and Redis index 15 that are wiped before each test. They read the database
+credentials, the Redis password and the CA from the files `lokot unlock` wrote, so run them
+while the vault is unlocked:
 
 ```bash
 cd backend && ./gradlew test
 ```
-
-They create a separate `kredenac_test` database and use Redis index 15, wiping both before
-each test.

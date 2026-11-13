@@ -1,9 +1,8 @@
 # Kredenac frontend
 
-Kredenac is an online cabinet for all your notes and files. You unlock it with a passkey, and your email is how you get
-one: a magic link registers your first passkey, or a new one if you lose it. This is the web client
-for [kredenac.moma.rs](https://kredenac.moma.rs): the pages you sign in through, keep your notes in, and drop your files
-into. It is a light frameworkless single-page app in plain HTML, TypeScript and SCSS built using Vite.
+The web client for [Kredenac](..), live at [kredenac.moma.rs](https://kredenac.moma.rs): the
+pages you sign in through, keep your notes in and drop your files into. It is a small
+single-page app in plain HTML, TypeScript and SCSS, built with Vite and no framework.
 
 ## Screenshot
 
@@ -87,7 +86,7 @@ npm run dev
 
 `vite.config.ts` serves over HTTPS when `../certs/backend.crt` and `backend.key` exist, proxies
 `/api` to `https://localhost:8080`, and sets the same security headers the backend sends in
-production, so the CSP is exercised during development too. lokot writes the backend's
+production, so the CSP is exercised during development too. Lokot writes the backend's
 certificate and key into `$LOKOT_DIR/backend`, so copy that pair into `../certs` when you want
 HTTPS locally. `allowedHosts` includes the production hostname so a Cloudflare tunnel can be
 pointed at the dev server when debugging against real passkeys, since the RP ID has to match.

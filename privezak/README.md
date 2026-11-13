@@ -1,17 +1,16 @@
 # Privezak
 
-Privezak is a keychain for your passkeys. It is an Android passkey manager that gives you an
-easy and secure way to create passkeys and sign in with them to your favourite websites and
-apps. It plugs into Android's Credential Manager the same way Google Password Manager does,
-but unlike Google it stores passkeys strictly locally. The private half of every passkey is
-kept in the phone's trusted execution environment, or in StrongBox where the device has one,
-which means hardware-backed protection and, just as usefully, an attestation to prove it.
+Privezak is a passkey manager for Android. It plugs into the system's Credential Manager the
+way Google Password Manager does, so websites and apps can create passkeys in it and sign in
+with them, but the passkeys never leave the phone. The private half of every one is generated
+in the phone's trusted execution environment, or in StrongBox where there is one, which means
+hardware-backed protection and, just as usefully, an attestation to prove it.
 
 <a href="https://play.google.com/store/apps/details?id=rs.moma.janus.privezak"><img align="right" src="https://github.com/user-attachments/assets/8022549f-98c7-4b86-9fed-b0bbd68f3014" alt="privezak" height="100px"></a>
 
-Privezak is one side of the coin, the other side is [kredenac](../kredenac), a web storage app.
-Kredenac can cryptographically tell whether a passkey was created by a genuine Privezak build.
-If it was it gives such sessions access to features it withholds from other authenticators.
+It is half of a pair with [Kredenac](../kredenac), a web app for notes and files. Kredenac can
+tell cryptographically whether a passkey was created by a genuine Privezak build, and only
+sessions opened with such a passkey get the file storage.
 
 ## Screenshots
 
@@ -39,16 +38,21 @@ If it was it gives such sessions access to features it withholds from other auth
 - **Locks behind a PIN with optional biometric unlock** and a configurable session timeout.
 
 It reports the AAGUID `480642ef-fdd8-4fed-bbe8-e90aa0a782ff`, which is not in the community
-list of authenticators yet, so kredenac carries it in its own copy of the list to show the name.
+list of authenticators yet, so Kredenac carries it in its own copy of the list to show the name.
 
 ## Security model
 
-There are three layers of keys, and the PIN only ever touches the outermost one.
+The PIN never encrypts anything itself. It unwraps a data key, the data key encrypts the list
+of passkeys, and the private keys behind those passkeys never leave the Keystore at all.
 
-```
-PIN --> PBKDF2-HMAC-SHA512 (220k) --> KEK --> wraps --> data key --> AES-GCM --> passkeys file
-                                       |
-                    Keystore "privezak_pin" key binds the wrapped blob to this device
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400, "rankSpacing": 40}}}%%
+flowchart LR
+    PIN --> KEK["KEK<br/>PBKDF2-HMAC-SHA512,<br/>220,000 iterations"]
+    KEK -- "#nbsp;inner layer#nbsp;" --> DK[data key]
+    KS["Keystore key<br/>non-exportable"] -- "#nbsp;outer layer#nbsp;" --> DK
+    BIO["Keystore key<br/>BIOMETRIC_STRONG"] -. "#nbsp;or, with biometrics#nbsp;" .-> DK
+    DK -- "#nbsp;AES-GCM#nbsp;" --> F["passkeys file<br/>metadata only"]
 ```
 
 - **Data key**: a random 256-bit AES key generated at setup. It encrypts the `passkeys`
@@ -65,13 +69,13 @@ PIN --> PBKDF2-HMAC-SHA512 (220k) --> KEK --> wraps --> data key --> AES-GCM -->
 - **Per-passkey keys**: each credential gets an EC P-256 signing key and an HMAC key in the
   Keystore, tried on StrongBox first. Private keys are never read into memory, because the
   Keystore signs on the app's behalf. Deleting a passkey deletes both aliases.
-- **Session**: after an unlock the data key is held in memory for the chosen timeout (default 15 minutes) and zeroed
-  when it runs out. The app itself drops its copy as soon as
-  it goes to the background, but the session survives that, because the credential-provider
-  service reads it: while it is active the system passkey sheet can list the matching
-  passkeys without a PIN prompt. Using one is stricter. The session must be active *and*
-  Privezak must be on screen at that moment, otherwise the unlock dialog appears even though
-  the session has not expired.
+- **Session**: after an unlock the data key is held in memory for the chosen timeout, 15
+  minutes by default, and zeroed when it runs out. The app itself drops its copy as soon as it
+  goes to the background, but the session survives that, because the credential-provider
+  service reads it: while it is active the system passkey sheet can list the matching passkeys
+  without a PIN prompt. Using one is stricter. The session must be active *and* Privezak must
+  be on screen at that moment, otherwise the unlock dialog appears even though the session has
+  not expired.
 
 Beyond the keys, the app opts out of cloud backup and device-to-device transfer, disables
 screenshots and screen recording, and excludes itself from autofill. The privacy policy that
@@ -80,22 +84,18 @@ and lives in [`../docs/privacy`](../docs/privacy).
 
 ## How a ceremony flows
 
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400, "rankSpacing": 40}}}%%
+flowchart LR
+    A["browser<br/>or app"] --> CM["Credential<br/>Manager"] --> S["Privezak<br/>provider service"]
+    S --> CA["Credential<br/>Activity"] --> R["Responses.kt<br/>WebAuthn response"]
 ```
-browser / app
-      |
-      v
-Android Credential Manager
-      |
-      v
-PrivezakCredentialProviderService
-      |  locked   -> one "Unlock Privezak" entry
-      |  unlocked -> one entry per matching passkey
-      v
-CredentialActivity  (transparent, not in recents)
-      |  unlock dialog unless the session is active and Privezak is on screen
-      v
-provider/Responses.kt builds the WebAuthn response
-```
+
+The provider service answers the system with one "Unlock Privezak" entry while the app is
+locked, or one entry per matching passkey once it is unlocked. Picking one starts
+`CredentialActivity`, which is transparent and stays out of recents. It shows the unlock dialog
+unless the session is active and Privezak is on screen, then hands over to
+`provider/Responses.kt` to build the WebAuthn response.
 
 `Responses.kt` produces `clientDataJSON` itself when the caller is an app (origin
 `android:apk-key-hash:...`) and leaves it to the browser when one is involved. `WebAuthn.kt` is
@@ -117,8 +117,8 @@ app/src/androidTest/           instrumented tests (run on a device)
 tools/agp-wireless-fix/        local AGP patch for wireless-adb test runs, see its README
 ```
 
-Compose, Material 3, `kotlinx.serialization`, CameraX and ML Kit for the scanner. Min SDK 34 (Credential Manager
-providers need it), target 37.
+Compose, Material 3, `kotlinx.serialization`, and CameraX with ML Kit for the scanner. Min SDK
+34, which Credential Manager providers need, and target 37.
 
 ## Building
 
@@ -143,9 +143,9 @@ Release builds are minified with R8 (`proguard-rules.pro` carries the one keep r
 needs). The `mapping.txt` for a shipped build is embedded in its AAB. Keep a copy next to the
 release so crashes can be retraced.
 
-The signing certificate matters beyond Play: kredenac pins its SHA-256 digest (`PRIVEZAK_SIGNERS` in the backend) and
-will only mark a passkey as Privezak-made if the
-attestation names it. Losing the key means re-pinning on the server side.
+The signing certificate matters beyond Play. Kredenac pins its SHA-256 digest
+(`PRIVEZAK_SIGNERS` in the backend) and only marks a passkey as Privezak-made if the
+attestation names it, so losing the key means re-pinning it on the server.
 
 ## Testing
 
