@@ -1,7 +1,7 @@
 # Kredenac frontend
 
 The web client for [Kredenac](..), live at [kredenac.moma.rs](https://kredenac.moma.rs): the
-pages you sign in through, keep your notes in and drop your files into. It is a small
+[pages](https://www.figma.com/design/okgBHctkbPwX1d6SPBSxHe?node-id=0-1) you sign in through, keep your notes in and drop your files into. It is a small
 single-page app in plain HTML, TypeScript and SCSS, built with Vite and no framework.
 
 ## Screenshot
