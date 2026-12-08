@@ -16,7 +16,12 @@ services:
       POSTGRES_PORT: "${POSTGRES_PORT:-}"
       MINIO_CONSOLE_PORT: "${MINIO_CONSOLE_PORT:-}"
     volumes:
-      - ${LOKOT_DIR:-./.lokot}:/vault:ro
+      - type: bind
+        source: ${LOKOT_DIR:-./.lokot}
+        target: /vault
+        read_only: true
+        bind:
+          create_host_path: false
     entrypoint: [ "sh", "-c" ]
     command:
       - |
@@ -52,7 +57,12 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/password
     command: -p ${POSTGRES_PORT:-0}
     volumes:
-      - ${LOKOT_DIR:-./.lokot}/postgres:/run/secrets:ro
+      - type: bind
+        source: ${LOKOT_DIR:-./.lokot}/postgres
+        target: /run/secrets
+        read_only: true
+        bind:
+          create_host_path: false
       - pgdata:/var/lib/postgresql/data
 
   redis:
@@ -64,7 +74,12 @@ services:
       lokot-check:
         condition: service_completed_successfully
     volumes:
-      - ${LOKOT_DIR:-./.lokot}/redis:/run/secrets:ro
+      - type: bind
+        source: ${LOKOT_DIR:-./.lokot}/redis
+        target: /run/secrets
+        read_only: true
+        bind:
+          create_host_path: false
     command: >
       redis-server /run/secrets/redis.conf
       --port 0
@@ -87,7 +102,12 @@ services:
       MINIO_ROOT_USER_FILE: /run/secrets/root_user
       MINIO_ROOT_PASSWORD_FILE: /run/secrets/root_password
     volumes:
-      - ${LOKOT_DIR:-./.lokot}/minio:/run/secrets:ro
+      - type: bind
+        source: ${LOKOT_DIR:-./.lokot}/minio
+        target: /run/secrets
+        read_only: true
+        bind:
+          create_host_path: false
       - miniodata:/data
 
   backend:
@@ -107,8 +127,18 @@ services:
       REDIS_TLS_CA_PATH: /run/secrets/ca.crt
       FRONTEND_DIST_PATH: /app/static
     volumes:
-      - ${LOKOT_DIR:-./.lokot}/backend:/run/secrets:ro
-      - ./.env.lokot:/app/.env.lokot:ro
+      - type: bind
+        source: ${LOKOT_DIR:-./.lokot}/backend
+        target: /run/secrets
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./.env.lokot
+        target: /app/.env.lokot
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       - postgres
       - redis
@@ -122,7 +152,12 @@ services:
     environment:
       TUNNEL_TOKEN_FILE: /run/secrets/token
     volumes:
-      - ${LOKOT_DIR:-./.lokot}/cloudflared:/run/secrets:ro
+      - type: bind
+        source: ${LOKOT_DIR:-./.lokot}/cloudflared
+        target: /run/secrets
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       - backend
     restart: unless-stopped
