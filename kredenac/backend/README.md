@@ -202,10 +202,9 @@ has to: `S3_HOST` is `localhost`, and `BACKEND_TLS_CERT_PATH`, `BACKEND_TLS_KEY_
 `LOKOT_RP_ID` come from the generated `../.env`, which the server and the Gradle `test` task
 both read.
 
-Tests run against the real Postgres and Redis, in a separate `kredenac_test` database and
-Redis index 15, both cleared before each test. They take the database credentials, the Redis
-password and the CA from the files under `$LOKOT_DIR`, so they run between an `unlock` and a
-`lock`. `utils/Authenticator.kt`
-is a software authenticator that produces valid attestations and assertions, and
-`utils/KeyAttestation.kt` builds Android-style attestation chains against a test root, so the
-Privezak path is covered without a device.
+Tests run against the real Postgres, Redis and VersityGW, in a separate `kredenac_test`
+database, Redis index 15 and `kredenac-test` bucket, cleared before the tests that use them.
+They take the credentials and the CA from the files under `$LOKOT_DIR`, so they run between
+an `unlock` and a `lock`. `utils/Authenticator.kt` is a software authenticator that produces
+valid attestations and assertions, and `utils/KeyAttestation.kt` builds Android-style
+attestation chains against a test root, so the Privezak path is covered without a device.

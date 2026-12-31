@@ -14,7 +14,9 @@ import rs.moma.janus.kredenac.common.MAX_FILE_SIZE_MB
 import rs.moma.janus.kredenac.repositories.StoredFile
 import rs.moma.janus.kredenac.common.Owner
 import rs.moma.janus.kredenac.dtos.FileDto
+import kotlinx.coroutines.NonCancellable
 import javax.crypto.AEADBadTagException
+import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
 import java.io.InputStream
 import kotlin.uuid.Uuid
@@ -45,19 +47,21 @@ class FilesService(
         val id = Uuid.random()
 
         val totalSize = declaredSize + AesUtil.GCM_TAG_LENGTH_BYTES
-        val fileStream = SizeLimitedInputStream(stream, declaredSize)
+        val fileStream = DeclaredSizeInputStream(stream, declaredSize)
         val encryptedFile = AesUtil.encrypt(encryptionKey, fileStream, id.toByteArray())
-
-        try {
-            fileContentRepository.put(id, encryptedFile.stream, totalSize)
-        } catch (e: Exception) {
-            if (e is SizeLimitExceededException || e.cause is SizeLimitExceededException)
-                throw BadRequestException("Uploaded file did not match declared size")
-            throw e
-        }
-
         val filename = AesUtil.encrypt(encryptionKey, filename.toByteArray(), id.toByteArray())
-        filesRepository.insert(id, filename.ciphertext, filename.iv, encryptedFile.iv, fileStream.count)
+
+        withContext(NonCancellable) {
+            try {
+                fileContentRepository.put(id, encryptedFile.stream, totalSize)
+                filesRepository.insert(id, filename.ciphertext, filename.iv, encryptedFile.iv, fileStream.count)
+            } catch (e: Exception) {
+                runCatching { fileContentRepository.delete(id) }.onFailure(e::addSuppressed)
+                if (e is SizeMismatchException || e.cause is SizeMismatchException)
+                    throw BadRequestException("Uploaded file did not match declared size")
+                throw e
+            }
+        }
     }
 
     context(owner: Owner)
@@ -91,29 +95,28 @@ class FilesService(
     }
 }
 
-private class SizeLimitExceededException(message: String) : IOException(message)
+private class SizeMismatchException(message: String) : IOException(message)
 
-private class SizeLimitedInputStream(private val delegate: InputStream, private val maxSize: Long) : InputStream() {
+private class DeclaredSizeInputStream(private val delegate: InputStream, private val size: Long) : InputStream() {
     var count = 0L; private set
 
     override fun read(): Int {
         val b = delegate.read()
-        if (b != -1) checkAndCount(1)
+        checkAndCount(if (b == -1) -1 else 1)
         return b
     }
 
     override fun read(b: ByteArray, off: Int, len: Int): Int {
         val n = delegate.read(b, off, len)
-        if (n != -1) checkAndCount(n)
+        checkAndCount(n)
         return n
     }
 
     override fun close() = delegate.close()
 
     private fun checkAndCount(n: Int) {
-        count += n
-        if (count > maxSize)
-            throw SizeLimitExceededException("Declared size exceeded")
+        if (n != -1) count += n
+        if (count > size || (n == -1 && count < size))
+            throw SizeMismatchException("Stream does not hold the declared $size bytes")
     }
 }
-

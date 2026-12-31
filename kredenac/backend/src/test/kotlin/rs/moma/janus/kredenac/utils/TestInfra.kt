@@ -1,5 +1,6 @@
 package rs.moma.janus.kredenac.utils
 
+import rs.moma.janus.kredenac.repositories.FileContentRepository
 import io.lettuce.core.api.coroutines.RedisCoroutinesCommands
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import io.lettuce.core.ExperimentalLettuceCoroutinesApi
@@ -17,18 +18,22 @@ import io.lettuce.core.ClientOptions
 import io.lettuce.core.RedisClient
 import io.lettuce.core.SslOptions
 import java.security.SecureRandom
+import io.minio.RemoveObjectArgs
+import io.minio.ListObjectsArgs
 import io.lettuce.core.RedisURI
+import io.minio.MinioClient
 import kotlin.io.path.readText
 import java.sql.DriverManager
 import kotlin.io.path.exists
 import kotlin.io.path.Path
 
-// Real Postgres and Redis, but never the ones used by the app:
-// a separate database and a separate Redis index, both emptied before each test.
+// Real Postgres, Redis and VersityGW, but never the parts used by the app: a separate database,
+// a separate Redis index and a separate bucket, emptied before each test that uses them.
 @OptIn(ExperimentalLettuceCoroutinesApi::class)
 object TestInfra {
     private const val TEST_DATABASE = "kredenac_test"
     private const val TEST_REDIS_INDEX = 15
+    private const val TEST_BUCKET = "kredenac-test"
 
     val hmacSecret: ByteArray by lazy { key() }
     val masterKey: ByteArray by lazy { key() }
@@ -84,6 +89,29 @@ object TestInfra {
             .sslOptions(SslOptions.builder().jdkSslProvider().trustManager(Tls.trustManager(authority)).build())
             .build()
         client.connect().coroutines()
+    }
+
+    private val s3Host get() = Env.get("S3_HOST", "localhost")
+    private val s3Port get() = Env.get("S3_PORT")
+    private val s3AccessKey get() = delivered("versitygw", "access_key")
+    private val s3SecretKey get() = delivered("versitygw", "secret_key")
+
+    val storage: FileContentRepository by lazy {
+        val trustManager = Tls.trustManager(delivered("backend", "ca.crt"))
+        FileContentRepository(s3Host, s3Port, s3AccessKey, s3SecretKey, TEST_BUCKET, trustManager)
+    }
+
+    private val s3: MinioClient by lazy {
+        MinioClient.builder().endpoint("https://$s3Host:$s3Port").region("local")
+            .credentials(s3AccessKey, s3SecretKey).build().apply { ignoreCertCheck() }
+    }
+
+    fun storedObjects(): List<String> =
+        s3.listObjects(ListObjectsArgs.builder().bucket(TEST_BUCKET).recursive(true).build())
+            .map { it.get().objectName() }
+
+    fun resetStorage() = storedObjects().forEach {
+        s3.removeObject(RemoveObjectArgs.builder().bucket(TEST_BUCKET).`object`(it).build())
     }
 
     suspend fun reset() {

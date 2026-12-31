@@ -162,10 +162,10 @@ practical route is to point the tunnel at your machine, as the
 [frontend README](frontend/README.md#development) describes. For UI work, run the Vite dev server
 instead, which proxies `/api` to the backend.
 
-**Backend tests** run against the same Postgres and Redis, in a separate `kredenac_test`
-database and Redis index 15 that are wiped before each test. They read the database
-credentials, the Redis password and the CA from the files `lokot unlock` wrote, so run them
-while the vault is unlocked:
+**Backend tests** run against the same Postgres, Redis and VersityGW, in a separate
+`kredenac_test` database, Redis index 15 and `kredenac-test` bucket that are wiped before the
+tests that use them. They read the credentials and the CA from the files `lokot unlock` wrote,
+so run them while the vault is unlocked:
 
 ```bash
 cd backend && ./gradlew test
