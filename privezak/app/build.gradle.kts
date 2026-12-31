@@ -9,7 +9,7 @@ val keystore = providers.gradleProperty("PRIVEZAK_STORE_FILE").orNull
 android {
     namespace = "rs.moma.janus.privezak"
     compileSdk {
-        version = release(37)
+        version = release(37) { minorApiLevel = 2 }
     }
 
     defaultConfig {
@@ -75,6 +75,10 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.core.ktx)
+
+    constraints {
+        implementation(libs.guava)
+    }
 
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)

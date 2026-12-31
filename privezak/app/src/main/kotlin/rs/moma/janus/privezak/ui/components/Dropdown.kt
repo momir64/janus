@@ -9,6 +9,7 @@ import rs.moma.janus.privezak.ui.theme.DropdownBackground
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.mutableStateOf
