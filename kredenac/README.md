@@ -44,6 +44,7 @@ and host names against the same CA, and Postgres turns away any connection witho
 - `Dockerfile`: the three-stage build described above.
 - `docker-compose.yml`: the production stack. `docker-compose.dev.yml` publishes the data
   services on localhost so the backend can run from the IDE.
+- `deploy/`: the updater described under [Updating](#updating), and the weekly check for it.
 - `lokot.toml`: what the vault holds, which service gets which file, and the certificates
   Lokot issues. See [Lokot](../lokot).
 - `.env.lokot`: the vault itself, encrypted, and committed on purpose. Its plaintext header
@@ -170,3 +171,35 @@ so run them while the vault is unlocked:
 ```bash
 cd backend && ./gradlew test
 ```
+
+## Updating
+
+`update-kredenac` pulls the code and the images, builds the backend, and only then takes a backup
+and switches. If a container does not stay up, does not answer, or stops once the vault is open, it
+goes back to the previous code and images. It needs `git`, `curl`, `jq` and Docker with Compose and
+Buildx.
+
+```bash
+sudo install -m 755 -o root -g root deploy/update-kredenac /usr/local/sbin/update-kredenac
+sudo install -m 600 -o root -g root deploy/update-kredenac.conf /etc/update-kredenac.conf
+sudo cp deploy/kredenac-updates.service deploy/kredenac-updates.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now kredenac-updates.timer
+```
+
+`/etc/update-kredenac.conf` holds what differs between servers: the folder of the checkout, the
+backup command and the command that delivers the weekly message. Edit it before the first run.
+
+It cannot run on its own, since a container that is recreated needs its secrets and the backend
+needs a passkey. So the timer only looks for updates once a week and sends a message, and the update
+itself is run while the vault is unlocked:
+
+```bash
+lokot unlock
+sudo update-kredenac
+lokot lock
+```
+
+`sudo update-kredenac --check` shows what is new without changing anything. VersityGW has no tag
+that follows its minor versions, so a new release of it is only reported, and the version in
+`docker-compose.yml` is changed by hand.

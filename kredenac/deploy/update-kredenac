@@ -1,0 +1,206 @@
+#!/bin/bash
+set -euo pipefail
+shopt -s inherit_errexit
+export LC_ALL=C
+
+config=/etc/update-kredenac.conf
+state=/var/lib/update-kredenac
+containers=(postgres redis versitygw backend cloudflared)
+
+fail() {
+  echo "$*" >&2
+  exit 1
+}
+
+[ "$EUID" -eq 0 ] || fail "run with sudo"
+[[ "${1:-}" =~ ^(--check|--notify)?$ ]] || fail "usage: update-kredenac [--check | --notify]"
+[ -r "$config" ] || fail "$config is missing"
+source "$config"
+: "${PROJECT:?is not set in $config}" "${BACKUP:?is not set in $config}" "${NOTIFY:?is not set in $config}"
+cd "$PROJECT"
+mkdir -p "$state"
+exec 9> "$state/lock"
+flock -n 9 || fail "another update is already running"
+owner=$(stat -c %U .)
+
+repo() {
+  sudo -Hu "$owner" git "$@"
+}
+
+setting() {
+  sed -n "s/^$1=//p" .env
+}
+
+registry_digest() {
+  docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}'
+}
+
+backend_recipe() {
+  local image digest
+  repo log -1 --format=%H '@{u}' -- backend frontend Dockerfile .dockerignore
+  for image in $(awk '$1 == "FROM" {print $2}' Dockerfile | sort -u); do
+    digest=$(registry_digest "$image")
+    echo "$image $digest"
+  done
+}
+
+image_digests() {
+  local image digest
+  for image in $(docker compose config --format json | jq -r '.services[] | select(.build | not) | .image' | sort -u); do
+    digest=$(registry_digest "$image")
+    echo "$image $digest"
+  done
+}
+
+pending() {
+  [ "$code" = "$(cat "$state/applied")" ] || echo "code from github"
+  [ "$recipe" = "$(cat "$state/backend")" ] || echo "backend"
+  grep -vxFf "$state/images" <<< "$digests" | cut -d ' ' -f 1 || true
+}
+
+remember() {
+  repo log -1 --format=%H -- . > "$state/applied"
+  echo "$recipe" > "$state/backend"
+  echo "$digests" > "$state/images"
+}
+
+newer_versitygw() {
+  local current latest
+  current=$(docker compose config --images | sed -n 's|^versity/versitygw:||p')
+  latest=$(curl -fsS -m 30 https://api.github.com/repos/versity/versitygw/releases/latest | jq -r .tag_name)
+  [ "$current" = "$latest" ] || echo "VersityGW $latest is out, docker-compose.yml has $current"
+}
+
+answer() {
+  local address
+  address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$1" | cut -d ' ' -f 1)
+  curl -s -m 10 -o /dev/null -w '%{http_code}' --cacert "$secrets/backend/ca.crt" --resolve "$1:$2:$address" "https://$1:$2$3" || true
+}
+
+is_steady() {
+  local status started
+  read -r status started < <(docker inspect -f '{{.State.Status}} {{.State.StartedAt}}' "$1")
+  [ "$status" = running ] && [ $(($(date +%s) - $(date -d "$started" +%s))) -ge 20 ]
+}
+
+is_healthy() {
+  local container
+  for container in "${containers[@]}"; do
+    is_steady "$container" || return 1
+  done
+  docker exec postgres pg_isready -q -p "$(setting POSTGRES_PORT)" || return 1
+  [ "$(answer versitygw "$(setting S3_PORT)" /)" = 403 ] || return 1
+  [[ "$(answer backend "$(setting KTOR_PORT)" /api/files)" =~ ^(401|503)$ ]]
+}
+
+becomes_healthy() {
+  for _ in $(seq 60); do
+    if is_healthy; then
+      return 0
+    fi
+    sleep 5
+  done
+  return 1
+}
+
+is_unlocked() {
+  [ "$(answer backend "$(setting KTOR_PORT)" /api/files)" = 401 ]
+}
+
+becomes_unlocked() {
+  for _ in $(seq 360); do
+    if is_unlocked; then
+      sleep 20
+      is_healthy && is_unlocked
+      return
+    fi
+    if [ "$(docker inspect -f '{{.State.Status}}' backend)" != running ]; then
+      return 1
+    fi
+    sleep 5
+  done
+  remember
+  echo "Still locked after 30 minutes. The new version is running, unlock it when you can."
+  exit 0
+}
+
+go_back() {
+  local container
+  echo "The new version does not work, going back. Its last messages:"
+  docker compose logs --tail 15 || true
+  repo reset -q --keep "$previous"
+  for container in "${!images[@]}"; do
+    docker tag "update-kredenac/$container:previous" "${images[$container]}"
+  done
+  if docker compose up -d --no-build --remove-orphans && becomes_healthy; then
+    fail "The previous version is running again. Unlock it at https://$(setting LOKOT_RP_ID)"
+  fi
+  fail "The previous version did not start either. Run lokot unlock again, then: sudo docker compose up -d"
+}
+
+repo fetch -q
+touch "$state/applied" "$state/backend" "$state/images"
+code=$(repo log -1 --format=%H '@{u}' -- .)
+recipe=$(backend_recipe)
+digests=$(image_digests)
+updates=$(pending)
+
+if [ -n "${1:-}" ]; then
+  message=$(newer_versitygw)
+  if [ -n "$updates" ]; then
+    message="kredenac updates: $(paste -sd , <<< "$updates" | sed 's/,/, /g'). Run lokot unlock, then sudo update-kredenac${message:+$'\n'$message}"
+  fi
+  if [ -n "$message" ] && [ "$1" = --notify ]; then
+    bash -c "$NOTIFY" <<< "$message"
+  fi
+  echo "${message:-kredenac is up to date}"
+  exit 0
+fi
+
+if [ -z "$updates" ]; then
+  echo "kredenac is up to date"
+  exit 0
+fi
+echo "Updating: $(paste -sd , <<< "$updates" | sed 's/,/, /g')"
+[ -z "$(repo status --porcelain --untracked-files=no .)" ] || fail "$PROJECT has uncommitted changes"
+previous=$(repo rev-parse HEAD)
+[ ! -s "$state/applied" ] || previous=$(cat "$state/applied")
+repo merge -q --ff-only '@{u}'
+[ .env -nt .env.lokot ] || fail "The vault is locked or has changed. Run lokot unlock, then this again"
+secrets=$(setting LOKOT_DIR)
+[ -s "$secrets/backend/ca.crt" ] || fail "The vault is locked. Run lokot unlock, then this again"
+
+trap 'echo "Stopped before the switch, the running version was not touched" >&2' ERR
+declare -A images
+for container in "${containers[@]}"; do
+  if image=$(docker inspect -f '{{.Image}}' "$container" 2> /dev/null); then
+    docker tag "$image" "update-kredenac/$container:previous"
+    images[$container]=$(docker inspect -f '{{.Config.Image}}' "$container")
+  fi
+done
+recipe=$(backend_recipe)
+digests=$(image_digests)
+docker compose pull --ignore-buildable
+if [ "$recipe" != "$(cat "$state/backend")" ]; then
+  docker compose build --pull backend
+fi
+bash -c "$BACKUP" > "$state/backup.log" 2>&1 || {
+  tail -n 5 "$state/backup.log" >&2
+  fail "The backup failed, the running version was not touched"
+}
+trap - ERR
+
+if ! docker compose up -d --no-build --remove-orphans || ! becomes_healthy; then
+  go_back
+fi
+if ! is_unlocked; then
+  echo "Started. Unlock it at https://$(setting LOKOT_RP_ID)"
+fi
+if ! becomes_unlocked; then
+  go_back
+fi
+remember
+for container in "${!images[@]}"; do
+  docker image rm "update-kredenac/$container:previous" > /dev/null
+done
+echo "kredenac is updated and works. Run lokot lock"
