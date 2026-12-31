@@ -1,0 +1,30 @@
+name: Dependencies
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [kredenac/backend, lokot, privezak]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/dependency-submission@v6
+        with:
+          build-root-directory: ${{ matrix.project }}
+          dependency-graph: generate-and-submit
+          dependency-graph-include-configurations: .*[rR]untimeClasspath
