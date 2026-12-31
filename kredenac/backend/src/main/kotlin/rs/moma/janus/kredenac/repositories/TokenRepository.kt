@@ -8,6 +8,7 @@ import io.lettuce.core.ExperimentalLettuceCoroutinesApi
 import rs.moma.janus.kredenac.crypto.algorithms.AesUtil
 import javax.crypto.AEADBadTagException
 import kotlin.io.encoding.Base64
+import io.lettuce.core.SetArgs
 import kotlin.time.Duration
 
 @OptIn(ExperimentalLettuceCoroutinesApi::class)
@@ -25,7 +26,7 @@ class TokenRepository(
             val encrypted = AesUtil.encrypt(tokenEncryptionKey, it.toByteArray(), key.toByteArray())
             Base64.encode(encrypted.iv) + ":" + Base64.encode(encrypted.ciphertext)
         } ?: ""
-        redis.setex(key, duration.inWholeSeconds, stored)
+        redis.set(key, stored, SetArgs.Builder.ex(duration.inWholeSeconds))
     }
 
     private suspend fun consumeKey(key: String): String = decrypt(key, redis.getdel(key))

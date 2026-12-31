@@ -6,7 +6,7 @@ decides, from the attestation a passkey was registered with, which sessions are 
 to touch files. It serves the built frontend when `FRONTEND_DIST_PATH` is set, and before
 any of that it opens its own secrets vault with a passkey.
 
-Kotlin 2.4 on JVM 21, Ktor 3.5 with Netty, Exposed and HikariCP on Postgres, Lettuce on
+Kotlin 2.4 on JVM 21, Ktor 3.6 with Netty, Exposed and HikariCP on Postgres, Lettuce on
 Redis, the MinIO SDK for S3 object storage, Koin for wiring, Resend for email and
 [Lokot](../../lokot) for the secrets. There is no WebAuthn library: attestation and assertion
 parsing, CBOR, COSE keys and the Android key attestation chain are all in `crypto/webauthn`,
