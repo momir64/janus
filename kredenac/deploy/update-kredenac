@@ -31,14 +31,28 @@ setting() {
   sed -n "s/^$1=//p" .env
 }
 
+retry() {
+  for _ in $(seq 9); do
+    if "$@"; then
+      return 0
+    fi
+    sleep 15
+  done
+  "$@"
+}
+
 registry_digest() {
-  docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}'
+  retry docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}'
+}
+
+base_images() {
+  awk '$1 == "FROM" {print $2}' Dockerfile | sort -u
 }
 
 backend_recipe() {
   local image digest
   repo log -1 --format=%H '@{u}' -- backend frontend Dockerfile .dockerignore
-  for image in $(awk '$1 == "FROM" {print $2}' Dockerfile | sort -u); do
+  for image in $(base_images); do
     digest=$(registry_digest "$image")
     echo "$image $digest"
   done
@@ -180,9 +194,12 @@ for container in "${containers[@]}"; do
 done
 recipe=$(backend_recipe)
 digests=$(image_digests)
-docker compose pull --ignore-buildable
+retry docker compose pull --ignore-buildable
 if [ "$recipe" != "$(cat "$state/backend")" ]; then
-  docker compose build --pull backend
+  for image in $(base_images); do
+    retry docker pull "$image"
+  done
+  docker compose build backend
 fi
 bash -c "$BACKUP" > "$state/backup.log" 2>&1 || {
   tail -n 5 "$state/backup.log" >&2
