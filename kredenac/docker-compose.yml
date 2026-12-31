@@ -12,9 +12,8 @@ services:
     image: alpine:3
     environment:
       REDIS_PORT: "${REDIS_PORT:-}"
-      MINIO_PORT: "${MINIO_PORT:-}"
+      S3_PORT: "${S3_PORT:-}"
       POSTGRES_PORT: "${POSTGRES_PORT:-}"
-      MINIO_CONSOLE_PORT: "${MINIO_CONSOLE_PORT:-}"
     volumes:
       - type: bind
         source: ${LOKOT_DIR:-./.lokot}
@@ -27,14 +26,15 @@ services:
       - |
         set -e; missing=0
         for f in postgres/db postgres/user postgres/password \
+                 postgres/postgres.crt postgres/postgres.key \
                  redis/redis.conf redis/redis.crt redis/redis.key redis/ca.crt \
-                 minio/root_user minio/root_password \
+                 versitygw/access_key versitygw/secret_key \
+                 versitygw/versitygw.crt versitygw/versitygw.key \
                  backend/backend.crt backend/backend.key backend/ca.crt \
-                 cloudflared/token; do
+                 cloudflared/token cloudflared/ca.crt; do
           [ -s "/vault/$$f" ] || { echo "missing file: $$f"; missing=1; }
         done
-        for v in "POSTGRES_PORT=$$POSTGRES_PORT" "REDIS_PORT=$$REDIS_PORT" \
-                 "MINIO_PORT=$$MINIO_PORT" "MINIO_CONSOLE_PORT=$$MINIO_CONSOLE_PORT"; do
+        for v in "POSTGRES_PORT=$$POSTGRES_PORT" "REDIS_PORT=$$REDIS_PORT" "S3_PORT=$$S3_PORT"; do
           case "$$v" in *=) echo "missing variable: $${v%=}"; missing=1;; esac
         done
         [ "$$missing" = 0 ] || {
@@ -48,6 +48,7 @@ services:
     logging: *logging
     image: postgres:17
     restart: unless-stopped
+    networks: [ data ]
     depends_on:
       lokot-check:
         condition: service_completed_successfully
@@ -55,7 +56,20 @@ services:
       POSTGRES_DB_FILE: /run/secrets/db
       POSTGRES_USER_FILE: /run/secrets/user
       POSTGRES_PASSWORD_FILE: /run/secrets/password
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        install -o postgres -m 600 /run/secrets/postgres.crt /run/secrets/postgres.key /run/tls
+        printf '%s\n' 'local all all trust' 'hostssl all all all scram-sha-256' > /run/tls/pg_hba.conf
+        exec docker-entrypoint.sh postgres "$$@" \
+          -c ssl=on -c ssl_min_protocol_version=TLSv1.3 \
+          -c ssl_cert_file=/run/tls/postgres.crt -c ssl_key_file=/run/tls/postgres.key \
+          -c hba_file=/run/tls/pg_hba.conf
+      - sh
     command: -p ${POSTGRES_PORT:-0}
+    tmpfs:
+      - /run/tls:mode=0700,uid=999,gid=999
     volumes:
       - type: bind
         source: ${LOKOT_DIR:-./.lokot}/postgres
@@ -70,6 +84,7 @@ services:
     logging: *logging
     image: redis:8-alpine
     restart: unless-stopped
+    networks: [ data ]
     depends_on:
       lokot-check:
         condition: service_completed_successfully
@@ -89,42 +104,63 @@ services:
       --tls-ca-cert-file /run/secrets/ca.crt
       --tls-auth-clients no
 
-  minio:
-    container_name: minio
+  versitygw:
+    container_name: versitygw
     logging: *logging
-    image: minio/minio
+    image: versity/versitygw:v1.12.0
     restart: unless-stopped
-    command: server /data --address ":${MINIO_PORT:-0}" --console-address ":${MINIO_CONSOLE_PORT:-0}"
+    networks: [ data ]
+    read_only: true
+    cap_drop: [ ALL ]
+    cap_add: [ CHOWN, SETGID, SETUID ]
+    security_opt: [ "no-new-privileges:true" ]
+    entrypoint: [ "sh", "-ec" ]
+    command:
+      - |
+        chown -R nobody:nobody /data
+        exec su -s /bin/sh nobody -c '
+          set -e
+          ROOT_ACCESS_KEY="$$(cat /run/secrets/access_key)"
+          ROOT_SECRET_KEY="$$(cat /run/secrets/secret_key)"
+          export ROOT_ACCESS_KEY ROOT_SECRET_KEY
+          exec versitygw posix /data'
     depends_on:
       lokot-check:
         condition: service_completed_successfully
     environment:
-      MINIO_ROOT_USER_FILE: /run/secrets/root_user
-      MINIO_ROOT_PASSWORD_FILE: /run/secrets/root_password
+      VGW_REGION: local
+      VGW_PORT: ":${S3_PORT:-0}"
+      VGW_CERT: /run/secrets/versitygw.crt
+      VGW_KEY: /run/secrets/versitygw.key
+      VGW_FSYNC: "true"
+      VGW_QUIET: "true"
     volumes:
       - type: bind
-        source: ${LOKOT_DIR:-./.lokot}/minio
+        source: ${LOKOT_DIR:-./.lokot}/versitygw
         target: /run/secrets
         read_only: true
         bind:
           create_host_path: false
-      - miniodata:/data
+      - s3data:/data
 
   backend:
     container_name: backend
     logging: *logging
     build: .
     restart: unless-stopped
+    networks: [ default, data ]
+    cap_drop: [ ALL ]
+    security_opt: [ "no-new-privileges:true" ]
     env_file:
       - path: .env
         required: false
     environment:
       POSTGRES_HOST: postgres
       REDIS_HOST: redis
-      MINIO_HOST: minio
+      S3_HOST: versitygw
       BACKEND_TLS_CERT_PATH: /run/secrets/backend.crt
       BACKEND_TLS_KEY_PATH: /run/secrets/backend.key
-      REDIS_TLS_CA_PATH: /run/secrets/ca.crt
+      TLS_CA_PATH: /run/secrets/ca.crt
       FRONTEND_DIST_PATH: /app/static
     volumes:
       - type: bind
@@ -142,12 +178,14 @@ services:
     depends_on:
       - postgres
       - redis
-      - minio
+      - versitygw
 
   cloudflared:
     container_name: cloudflared
     logging: *logging
     image: cloudflare/cloudflared:latest
+    cap_drop: [ ALL ]
+    security_opt: [ "no-new-privileges:true" ]
     command: tunnel run
     environment:
       TUNNEL_TOKEN_FILE: /run/secrets/token
@@ -162,6 +200,10 @@ services:
       - backend
     restart: unless-stopped
 
+networks:
+  data:
+    internal: true
+
 volumes:
   pgdata:
-  miniodata:
+  s3data:

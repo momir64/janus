@@ -9,6 +9,7 @@ import io.ktor.server.engine.sslConnector
 import rs.moma.janus.kredenac.common.Env
 import rs.moma.janus.kredenac.common.Tls
 import io.ktor.server.netty.Netty
+import kotlin.io.path.readText
 import java.security.KeyStore
 import kotlin.io.path.Path
 
@@ -21,14 +22,14 @@ fun main() {
         privateKey = Path(Env.get("BACKEND_TLS_KEY_PATH")),
         alias = "backend",
     )
-    val redisTrustManager = Tls.trustManager(Path(Env.get("REDIS_TLS_CA_PATH")))
+    val authority = Path(Env.get("TLS_CA_PATH")).readText()
     val port = Env.get("KTOR_PORT").toInt()
 
     val gate = serve(keyStore, port) { configureUnlock(vault) }.start(wait = false)
     vault.awaitUnlock()
     gate.stop(GRACE_MILLIS, TIMEOUT_MILLIS)
 
-    serve(keyStore, port) { module(redisTrustManager) }.start(wait = true)
+    serve(keyStore, port) { module(authority) }.start(wait = true)
 }
 
 private fun serve(keyStore: KeyStore, port: Int, module: Application.() -> Unit) =

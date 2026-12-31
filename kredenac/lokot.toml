@@ -5,20 +5,19 @@ POSTGRES_DB       = { type = "prompt", hint = "database name" }
 POSTGRES_USER     = { type = "prompt", hint = "database user" }
 POSTGRES_PASSWORD = { type = "random", chars = 32 }
 
-MINIO_ROOT_USER     = { type = "random", chars = 20 }
-MINIO_ROOT_PASSWORD = { type = "random", chars = 40 }
-MINIO_BUCKET        = { type = "prompt", hint = "bucket name" }
+S3_ACCESS_KEY = { type = "random", chars = 20 }
+S3_SECRET_KEY = { type = "random", chars = 40 }
+S3_BUCKET     = { type = "prompt", hint = "bucket name" }
 
 REDIS_PASSWORD = { type = "random", chars = 40 }
 
 CLOUDFLARE_TUNNEL_TOKEN = { type = "prompt", hint = "token from cloudflare dashboard" }
 
 # Ports
-POSTGRES_PORT      = { type = "port" }
-REDIS_PORT         = { type = "port" }
-MINIO_PORT         = { type = "port" }
-MINIO_CONSOLE_PORT = { type = "port" }
-KTOR_PORT          = { type = "prompt", hint = "backend port tunnel expects" }
+POSTGRES_PORT = { type = "port" }
+REDIS_PORT    = { type = "port" }
+S3_PORT       = { type = "port" }
+KTOR_PORT     = { type = "prompt", hint = "backend port tunnel expects" }
 
 # Used in backend
 MASTER_KEY_BASE64           = { type = "random", bytes = 32 }
@@ -34,9 +33,17 @@ RP_ORIGIN         = { type = "prompt", hint = "origin, e.g. https://example.com"
 RESEND_API_KEY    = { type = "prompt", hint = "Resend API key (re_...)" }
 RESEND_FROM_EMAIL = { type = "prompt", hint = "e.g. Example <example@example.com>" }
 
+[certs.postgres]
+cn  = "localhost"
+alt = ["DNS:localhost", "DNS:postgres", "IP:127.0.0.1"]
+
 [certs.redis]
 cn  = "localhost"
 alt = ["DNS:localhost", "DNS:redis", "IP:127.0.0.1"]
+
+[certs.versitygw]
+cn  = "localhost"
+alt = ["DNS:localhost", "DNS:versitygw", "IP:127.0.0.1"]
 
 [certs.backend]
 cn  = "localhost"
@@ -47,6 +54,8 @@ alt = ["DNS:localhost", "DNS:backend", "DNS:host.docker.internal", "IP:127.0.0.1
 POSTGRES_DB       = "db"
 POSTGRES_USER     = "user"
 POSTGRES_PASSWORD = "password"
+POSTGRES_CRT      = "postgres.crt"
+POSTGRES_KEY      = "postgres.key"
 
 [deliver.redis]
 REDIS_PASSWORD = { file = "redis.conf", prefix = "requirepass " }
@@ -54,9 +63,11 @@ REDIS_CRT      = "redis.crt"
 REDIS_KEY      = "redis.key"
 CA_CRT         = "ca.crt"
 
-[deliver.minio]
-MINIO_ROOT_USER     = "root_user"
-MINIO_ROOT_PASSWORD = "root_password"
+[deliver.versitygw]
+S3_ACCESS_KEY = "access_key"
+S3_SECRET_KEY = "secret_key"
+VERSITYGW_CRT = "versitygw.crt"
+VERSITYGW_KEY = "versitygw.key"
 
 [deliver.backend]
 BACKEND_CRT = "backend.crt"
@@ -72,8 +83,7 @@ CA_CRT                  = "ca.crt"
 env = [
     "POSTGRES_PORT",
     "REDIS_PORT",
-    "MINIO_PORT",
-    "MINIO_CONSOLE_PORT",
+    "S3_PORT",
     "KTOR_PORT",
     "RP_ID",
     "LOKOT_RP_ID",

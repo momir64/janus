@@ -22,9 +22,9 @@ import rs.moma.janus.kredenac.services.UserService
 import rs.moma.janus.kredenac.common.vault
 import rs.moma.janus.kredenac.common.text
 import rs.moma.janus.lokot.externals.wipe
-import javax.net.ssl.TrustManagerFactory
 import org.koin.core.module.dsl.singleOf
 import rs.moma.janus.kredenac.common.Env
+import rs.moma.janus.kredenac.common.Tls
 import io.lettuce.core.api.coroutines
 import io.lettuce.core.ClientOptions
 import org.koin.core.qualifier.named
@@ -36,7 +36,7 @@ import io.lettuce.core.RedisURI
 import org.koin.dsl.module
 
 @OptIn(ExperimentalLettuceCoroutinesApi::class)
-fun Application.configureDependencies(redisTrustManager: TrustManagerFactory) {
+fun Application.configureDependencies(authority: String) {
     install(Koin) {
         modules(module {
             singleOf(::NotesRepository)
@@ -47,16 +47,17 @@ fun Application.configureDependencies(redisTrustManager: TrustManagerFactory) {
             val piiEncryptionKey = vault.getBytes("PII_ENCRYPTION_KEY_BASE64")
             val tokenEncryptionKey = vault.getBytes("TOKEN_ENCRYPTION_KEY_BASE64")
             val rpOrigin = vault.text("RP_ORIGIN")
-            val minioUser = vault.text("MINIO_ROOT_USER")
-            val minioPassword = vault.text("MINIO_ROOT_PASSWORD")
-            val minioBucket = vault.text("MINIO_BUCKET")
+            val s3AccessKey = vault.text("S3_ACCESS_KEY")
+            val s3SecretKey = vault.text("S3_SECRET_KEY")
+            val s3Bucket = vault.text("S3_BUCKET")
 
             single { RefreshTokenRepository(hmacSecret) }
 
             single(named("rpOrigin")) { rpOrigin }
             single(named("rpId")) { Env.get("RP_ID") }
 
-            val sslOptions = SslOptions.builder().jdkSslProvider().trustManager(redisTrustManager).build()
+            val trustManager = Tls.trustManager(authority)
+            val sslOptions = SslOptions.builder().jdkSslProvider().trustManager(trustManager).build()
 
             val redisUri = RedisURI.Builder.redis(Env.get("REDIS_HOST", "localhost"), Env.get("REDIS_PORT").toInt())
                 .withSsl(true).withVerifyPeer(true).withPassword(vault.get("REDIS_PASSWORD")).build()
@@ -87,7 +88,7 @@ fun Application.configureDependencies(redisTrustManager: TrustManagerFactory) {
 
             single {
                 FileContentRepository(
-                    Env.get("MINIO_HOST"), Env.get("MINIO_PORT"), minioUser, minioPassword, minioBucket
+                    Env.get("S3_HOST"), Env.get("S3_PORT"), s3AccessKey, s3SecretKey, s3Bucket, trustManager
                 )
             }
 

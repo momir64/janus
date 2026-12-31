@@ -78,9 +78,7 @@ object TestInfra {
             .withDatabase(TEST_REDIS_INDEX)
             .build()
 
-        val authority = Path(Env.get("LOKOT_DIR"), "redis", "ca.crt").let {
-            it.takeIf { it.exists() } ?: Path("..", it.toString())
-        }
+        val authority = delivered("redis", "ca.crt")
         val client = RedisClient.create(uri)
         client.options = ClientOptions.builder()
             .sslOptions(SslOptions.builder().jdkSslProvider().trustManager(Tls.trustManager(authority)).build())

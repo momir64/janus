@@ -7,7 +7,7 @@ to touch files. It serves the built frontend when `FRONTEND_DIST_PATH` is set, a
 any of that it opens its own secrets vault with a passkey.
 
 Kotlin 2.4 on JVM 21, Ktor 3.5 with Netty, Exposed and HikariCP on Postgres, Lettuce on
-Redis, the MinIO SDK for object storage, Koin for wiring, Resend for email and
+Redis, the MinIO SDK for S3 object storage, Koin for wiring, Resend for email and
 [Lokot](../../lokot) for the secrets. There is no WebAuthn library: attestation and assertion
 parsing, CBOR, COSE keys and the Android key attestation chain are all in `crypto/webauthn`,
 which keeps the trust decisions in one readable place.
@@ -23,12 +23,12 @@ unlock host answers `404`.
 
 The vault is `.env.lokot` beside the compose file, or one directory up when the server runs
 from `backend/` in the IDE. Every secret is read exactly once, while Koin wires the services:
-the keys come out as bytes, the credentials for Postgres, Redis, MinIO and Resend as text,
+the keys come out as bytes, the credentials for Postgres, Redis, S3 and Resend as text,
 and the JWT and CSRF secrets are wiped as soon as their `SecretKeySpec` holds a copy. The last
 line of `Application.module` locks the vault again, which wipes everything it still held.
 Lokot hands values out as `CharArray` so they can be overwritten, and the backend keeps them
 that way except where a driver only takes a `String`, which HikariCP, the Postgres driver,
-MinIO and Resend do.
+the MinIO SDK and Resend do.
 
 What this buys is that no secret sits in an environment variable, in a file the process
 reads, or in a string that outlives its use. A dump of the container's environment shows
@@ -37,15 +37,15 @@ fallback for the IDE):
 
 | Variables                                                                                | What they are                                                         |
 |------------------------------------------------------------------------------------------|-----------------------------------------------------------------------|
-| `POSTGRES_HOST`, `POSTGRES_PORT`, `REDIS_HOST`, `REDIS_PORT`, `MINIO_HOST`, `MINIO_PORT` | where the services are                                                |
+| `POSTGRES_HOST`, `POSTGRES_PORT`, `REDIS_HOST`, `REDIS_PORT`, `S3_HOST`, `S3_PORT`       | where the services are                                                |
 | `KTOR_PORT`                                                                              | the port to listen on                                                 |
 | `RP_ID`, `LOKOT_RP_ID`                                                                   | the users' relying party id, and the host that serves the unlock page |
-| `BACKEND_TLS_CERT_PATH`, `BACKEND_TLS_KEY_PATH`, `REDIS_TLS_CA_PATH`                     | the certificate Lokot issued, its key, and the CA to trust Redis by   |
+| `BACKEND_TLS_CERT_PATH`, `BACKEND_TLS_KEY_PATH`, `TLS_CA_PATH`                           | the certificate Lokot issued, its key, and the CA to trust            |
 | `FRONTEND_DIST_PATH`                                                                     | the built frontend, optional                                          |
 
 The vault holds the rest: `MASTER_KEY_BASE64`, `PII_ENCRYPTION_KEY_BASE64`,
 `TOKEN_ENCRYPTION_KEY_BASE64`, `DB_HMAC_SECRET`, `JWT_SECRET`, `CSRF_SECRET`, `RP_ORIGIN`, the
-Postgres database, user and password, the Redis password, the MinIO root user, password and
+Postgres database, user and password, the Redis password, the S3 access key, secret key and
 bucket, and the Resend key and sender. The [stack README](../README.md#secrets-and-configuration)
 says where each one is set.
 
@@ -115,7 +115,7 @@ The database and object store hold nothing readable:
 | Last-used IP and location   | AES-GCM under `PII_ENCRYPTION_KEY`                                                                                                |
 | Per-user data key           | random 256-bit key, wrapped by `MASTER_KEY` (envelope encryption)                                                                 |
 | Notes                       | title and body AES-GCM under the user's key                                                                                       |
-| Files                       | name and content AES-GCM under the user's key, with content bound to the file ID via AAD and streamed to MinIO without buffering  |
+| Files                       | name and content AES-GCM under the user's key, with content bound to the file ID via AAD and streamed to S3 without buffering     |
 | Credentials, refresh tokens | an HMAC over every column, checked on read                                                                                        |
 | Redis entries               | keyed by HMAC of the token, with the value (bound email, user, challenge or successor token) AES-GCM under `TOKEN_ENCRYPTION_KEY` |
 
@@ -169,7 +169,7 @@ src/main/kotlin/rs/moma/janus/kredenac/
                            daily attestation refresh
   routes/                  auth, notes, files
   services/                UserService, NotesService, FilesService, EmailService (Resend)
-  repositories/            Exposed tables as encrypted rows, Redis tokens, MinIO blobs
+  repositories/            Exposed tables as encrypted rows, Redis tokens, S3 blobs
   crypto/webauthn/         ceremony verification, CBOR, Android key attestation
   crypto/authentication/   JWT, refresh tokens, CSRF, magic links
   crypto/algorithms/       AES-GCM, HMAC, ES256/RS256/EdDSA verification
@@ -189,15 +189,15 @@ and every repository query is scoped by it, so a handler cannot forget to filter
 With the data services from compose and the vault unlocked on this machine:
 
 ```bash
-docker compose -f ../docker-compose.yml -f ../docker-compose.dev.yml up -d postgres redis minio
+docker compose -f ../docker-compose.yml -f ../docker-compose.dev.yml up -d postgres redis versitygw
 ./gradlew run          # or run MainKt from the IDE
 ./gradlew test
 ./gradlew buildFatJar  # what the Dockerfile does
 ```
 
-Outside compose nothing sets `MINIO_HOST` or the certificate paths, so the run configuration
-has to: `MINIO_HOST` is `localhost`, and `BACKEND_TLS_CERT_PATH`, `BACKEND_TLS_KEY_PATH` and
-`REDIS_TLS_CA_PATH` point into `$LOKOT_DIR/backend`, where `lokot unlock` put them.
+Outside compose nothing sets `S3_HOST` or the certificate paths, so the run configuration
+has to: `S3_HOST` is `localhost`, and `BACKEND_TLS_CERT_PATH`, `BACKEND_TLS_KEY_PATH` and
+`TLS_CA_PATH` point into `$LOKOT_DIR/backend`, where `lokot unlock` put them.
 `POSTGRES_HOST` and `REDIS_HOST` already default to `localhost`. The ports, `RP_ID` and
 `LOKOT_RP_ID` come from the generated `../.env`, which the server and the Gradle `test` task
 both read.

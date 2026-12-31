@@ -20,9 +20,9 @@ Sessions that pass that check get a `pzk` claim in their token, and with it the 
 flowchart LR
     B[browser] -- "#nbsp;HTTPS#nbsp;" --> CF["Cloudflare<br/>tunnel"] --> CD[cloudflared]
     CD -- "#nbsp;HTTPS#nbsp;" --> BE["<b>backend</b><br/>Ktor :8080"]
-    BE --> PG[("<b>postgres</b><br/>users, passkeys,<br/>notes, files")]
+    BE -- "#nbsp;TLS#nbsp;" --> PG[("<b>postgres</b><br/>users, passkeys,<br/>notes, files")]
     BE -- "#nbsp;TLS#nbsp;" --> RD[("<b>redis</b><br/>short-lived tokens")]
-    BE --> MN[("<b>minio</b><br/>file blobs")]
+    BE -- "#nbsp;TLS#nbsp;" --> S3[("<b>versitygw</b><br/>file blobs")]
 ```
 
 Everything runs from one `docker-compose.yml`. The backend answers on two hostnames:
@@ -32,6 +32,11 @@ separate stages, and ships a JRE with the fat jar and the `dist` folder. `cloudf
 token-based connector: the ingress rules live in the Cloudflare
 dashboard, both hostnames point at `https://backend:8080`, and the connector verifies that origin
 against the local CA, which Lokot delivers to it as `/run/secrets/ca.crt`.
+
+Postgres, Redis and VersityGW, the S3 server that keeps the file blobs, sit on an internal
+network of their own that only the backend shares. `cloudflared` cannot reach them, and they
+cannot reach the internet. The backend talks to all three over TLS and checks their certificates
+and host names against the same CA, and Postgres turns away any connection without it.
 
 - [`backend/`](backend): the Ktor server, with WebAuthn, sessions, encryption at rest and
   the API.
@@ -49,7 +54,7 @@ against the local CA, which Lokot delivers to it as `/run/secrets/ca.crt`.
 
 ## Encryption at rest
 
-Nothing in Postgres or MinIO is readable on its own. Each user gets a random data key wrapped
+Nothing in Postgres or VersityGW is readable on its own. Each user gets a random data key wrapped
 by a master key the database never sees, and every note title, note body, filename and file
 blob is encrypted under that user's key with AES-GCM. Emails, IP addresses and locations are
 encrypted under a separate key, with an HMAC alongside the email so it can still be looked up.
@@ -83,13 +88,13 @@ is running.
 | Group                                                                                                  | Where it comes from                                                                                       |
 |--------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------|
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`                                                    | files, read by initdb on the first start and baked into the volume, so changing one later rotates nothing |
-| `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`                                                               | files, on every start, since MinIO keeps no root credentials of its own                                   |
+| `S3_ACCESS_KEY`, `S3_SECRET_KEY`                                                                       | files, on every start, since VersityGW keeps its root key only in memory                                  |
 | `REDIS_PASSWORD`                                                                                       | a generated `redis.conf`, since Redis has no `_FILE` convention                                           |
 | `CLOUDFLARE_TUNNEL_TOKEN`                                                                              | a file, through `TUNNEL_TOKEN_FILE`                                                                       |
 | TLS certificates and keys                                                                              | files, issued by Lokot from an internal CA whose key it never writes down                                 |
-| `POSTGRES_PORT`, `REDIS_PORT`, `MINIO_PORT`, `MINIO_CONSOLE_PORT`, `KTOR_PORT`, `RP_ID`, `LOKOT_RP_ID` | the generated `.env`: the last three are needed before the vault can be opened at all                     |
-| `POSTGRES_HOST`, `REDIS_HOST`, `MINIO_HOST`, the TLS paths, `FRONTEND_DIST_PATH`                       | the compose file                                                                                          |
-| The backend's own keys, `RP_ORIGIN`, `MINIO_BUCKET`, Resend                                            | the vault, read by the backend itself                                                                     |
+| `POSTGRES_PORT`, `REDIS_PORT`, `S3_PORT`, `KTOR_PORT`, `RP_ID`, `LOKOT_RP_ID`                          | the generated `.env`: the last three are needed before the vault can be opened at all                     |
+| `POSTGRES_HOST`, `REDIS_HOST`, `S3_HOST`, the TLS paths, `FRONTEND_DIST_PATH`                          | the compose file                                                                                          |
+| The backend's own keys, `RP_ORIGIN`, `S3_BUCKET`, Resend                                               | the vault, read by the backend itself                                                                     |
 
 The backend opens the vault itself, so it gets no files of its own beyond its certificate and
 the CA. While it is locked it serves the unlock page on the `LOKOT_RP_ID` host, answers `503`
@@ -132,9 +137,8 @@ docker compose up -d --build
 lokot lock
 ```
 
-The browser step comes before `lokot lock` because the backend reads the Redis CA out of
-`/run/secrets` only once the vault is open. Lock first and it comes up with no way to trust
-Redis.
+`lokot lock` can also come before the browser step: every container reads its files as it starts,
+the backend included, so nothing needs them once the containers are up.
 
 **From another machine**, with the passkey where you are sitting and the checkout on the server:
 
@@ -148,7 +152,7 @@ there, and `lokot lock user@host:/path/to/kredenac` cleans up the same way.
 **Backend from the IDE**, with the data services in Docker:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres redis minio
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres redis versitygw
 ```
 
 then run `rs.moma.janus.kredenac.MainKt` from `backend/`. The

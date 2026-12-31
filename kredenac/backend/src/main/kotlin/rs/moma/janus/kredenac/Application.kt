@@ -11,13 +11,12 @@ import rs.moma.janus.kredenac.plugins.configureDatabase
 import rs.moma.janus.kredenac.plugins.configureCleanup
 import rs.moma.janus.kredenac.plugins.configureRouting
 import rs.moma.janus.kredenac.common.vault
-import javax.net.ssl.TrustManagerFactory
 import io.ktor.server.application.*
 
-fun Application.module(redisTrustManager: TrustManagerFactory) {
-    configureDatabase()
+fun Application.module(authority: String) {
+    configureDatabase(authority)
     configureRateLimit()
-    configureDependencies(redisTrustManager)
+    configureDependencies(authority)
     configureSerialization()
     configureStatusPages()
     configureSecurityHeaders()

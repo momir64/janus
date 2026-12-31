@@ -2,18 +2,20 @@
 # Deliberately not named docker-compose.override.yml: that name is applied automatically,
 # which would reopen these ports on the deployed box too.
 #
-#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres redis minio
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres redis versitygw
 
 services:
   postgres:
+    networks: [ default ]
     ports:
       - "127.0.0.1:${POSTGRES_PORT}:${POSTGRES_PORT}"
 
   redis:
+    networks: [ default ]
     ports:
       - "127.0.0.1:${REDIS_PORT}:${REDIS_PORT}"
 
-  minio:
+  versitygw:
+    networks: [ default ]
     ports:
-      - "127.0.0.1:${MINIO_PORT}:${MINIO_PORT}"
-      - "127.0.0.1:${MINIO_CONSOLE_PORT}:${MINIO_CONSOLE_PORT}"
+      - "127.0.0.1:${S3_PORT}:${S3_PORT}"
