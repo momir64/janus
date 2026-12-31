@@ -18,7 +18,7 @@ fail() {
 source "$config"
 : "${PROJECT:?is not set in $config}" "${BACKUP:?is not set in $config}" "${NOTIFY:?is not set in $config}"
 cd "$PROJECT"
-mkdir -p "$state"
+install -d -m 700 "$state"
 exec 9> "$state/lock"
 flock -n 9 || fail "another update is already running"
 owner=$(stat -c %U .)
@@ -201,6 +201,7 @@ if [ "$recipe" != "$(cat "$state/backend")" ]; then
   done
   docker compose build backend
 fi
+echo "Backing up, progress is in $state/backup.log"
 bash -c "$BACKUP" > "$state/backup.log" 2>&1 || {
   tail -n 5 "$state/backup.log" >&2
   fail "The backup failed, the running version was not touched"
@@ -218,6 +219,6 @@ if ! becomes_unlocked; then
 fi
 remember
 for container in "${!images[@]}"; do
-  docker image rm "update-kredenac/$container:previous" > /dev/null
+  docker image rm "update-kredenac/$container:previous" > /dev/null 2>&1 || true
 done
 echo "kredenac is updated and works. Run lokot lock"
