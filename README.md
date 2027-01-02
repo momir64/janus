@@ -1,14 +1,14 @@
 # Janus
 
-<img align="right" src="https://github.com/user-attachments/assets/3fa04a84-116c-4316-8181-be16d5207700" alt="janus" height="220px">
+<img align="right" src="https://github.com/user-attachments/assets/3fa04a84-116c-4316-8181-be16d5207700" alt="janus" height="210px">
 
-Janus is not only the Roman god of doors and passages, it's also the name of my [bachelor thesis](<docs/Момир Станишић - дипломски.pdf>) about
-passkeys. It's made out of three parts. Privezak is an Android passkey manager that keeps every key in
+Besides being the Roman god of doors and passages, Janus is also the project name of my [bachelor thesis](<docs/Момир Станишић - дипломски.pdf>) about
+passkeys. It's made of three parts. Privezak is a passkey manager for Android that keeps every key in
 the phone's secure hardware. Kredenac is a web app for notes and files with no passwords, only passkeys,
 and it trusts the ones kept on Privezak a bit more than the rest. Lokot is a command-line vault that keeps
-Kredenac's own secrets behind a passkey too. What started as "eliminating passwords" became the most interesting
-thing I've worked on. FIDO2 turned out to be full of details that are easy to overlook, but rewarding to actually
-understand, from certificate chain attestation to deriving encryption keys from a passkey.
+Kredenac's own secrets behind a passkey as well. What started as "eliminating passwords" became the most
+interesting thing I've worked on. FIDO2 turned out to be full of details that are easy to overlook, but
+rewarding to really understand, from certificate chain attestation all the way to using passkeys to derive encryption keys.
 
 ## The parts
 
